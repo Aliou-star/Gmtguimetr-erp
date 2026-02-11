@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GUIMETRA ERP</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Outfit', sans-serif; background-color: #f8fafc; color: #1e293b; -webkit-tap-highlight-color: transparent; }
+        .sidebar-active { background: #e11d48; color: white; border-radius: 8px; box-shadow: 0 4px 12px rgba(225, 29, 72, 0.3); }
+        
+        @media print { 
+            .no-print { display: none !important; } 
+            .print-area { display: block !important; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: white; z-index: 9999; padding: 0; margin: 0; } 
+            body { background: white; }
+        }
+        
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        /* Animation fluide pour le menu mobile */
+        .sidebar-transition { transition: transform 0.3s ease-in-out; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, doc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAC8FPE55zBg06Tjj-AE1DM6QohfAjmGHI",
+            authDomain: "gestion-stock-pro-696af.firebaseapp.com",
+            projectId: "gestion-stock-pro-696af",
+            storageBucket: "gestion-stock-pro-696af.firebasestorage.app",
+            messagingSenderId: "100191592139",
+            appId: "1:100191592139:web:3e764a85f58e11b9cdc54e"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = 'gestion-stock-pro-696af';
+
+        window.guimetra = { db, auth, appId, collection, addDoc, onSnapshot, query, doc, deleteDoc, updateDoc, signInAnonymously, onAuthStateChanged };
+    </script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        const App = () => {
+            const [view, setView] = useState('dashboard');
+            const [user, setUser] = useState(null);
+            const [isLocalMode, setIsLocalMode] = useState(false);
+            const [mobileMenuOpen, setMobileMenuOpen] = useState(false); // État pour le menu mobile
+            const [data, setData] = useState({ products: [], clients: [], vendors: [], sales: [], employees: [], purchases: [] });
+            const [loading, setLoading] = useState(true);
+
+            useEffect(() => {
+                const { auth, signInAnonymously, onAuthStateChanged, onSnapshot, collection, db, appId } = window.guimetra;
+                
+                const init = async () => {
+                    try {
+                        await signInAnonymously(auth);
+                    } catch (err) {
+                        setIsLocalMode(true);
+                        setLoading(false);
+                    }
+                };
+                init();
+
+                const unsubscribe = onAuthStateChanged(auth, (u) => {
+                    if (u) {
+                        setUser(u);
+                        setIsLocalMode(false);
+                        const collections = ['products', 'clients', 'vendors', 'sales', 'employees', 'purchases'];
+                        collections.forEach(colName => {
+                            const q = collection(db, 'artifacts', appId, 'users', u.uid, colName);
+                            onSnapshot(q, (snap) => {
+                                setData(prev => ({ ...prev, [colName]: snap.docs.map(d => ({id: d.id, ...d.data()})) }));
+                            });
+                        });
+                        setLoading(false);
+                    }
+                });
+                return () => unsubscribe();
+            }, []);
+
+            const addData = async (colName, obj) => {
+                if (isLocalMode) {
+                    const newItem = { id: Date.now().toString(), ...obj, createdAt: Date.now() };
+                    setData(prev => ({ ...prev, [colName]: [...prev[colName], newItem] }));
+                    return;
+                }
+                const { db, addDoc, collection, appId } = window.guimetra;
+                try {
+                    await addDoc(collection(db, 'artifacts', appId, 'users', user.uid, colName), { ...obj, createdAt: Date.now() });
+                } catch (e) { alert("Erreur sauvegarde Cloud"); }
+            };
+
+            const deleteData = async (colName, id) => {
+                if(!confirm("Supprimer ?")) return;
+                if (isLocalMode) {
+                    setData(prev => ({ ...prev, [colName]: prev[colName].filter(x => x.id !== id) }));
+                    return;
+                }
+                const { db, doc, deleteDoc, appId } = window.guimetra;
+                await deleteDoc(doc(db, 'artifacts', appId, 'users', user.uid, colName, id));
+            };
+
+            // Fonction pour changer de vue et fermer le menu sur mobile
+            const handleNavClick = (newView) => {
+                setView(newView);
+                setMobileMenuOpen(false);
+            };
+
+            const Sidebar = () => (
+                <>
+                    {/* Overlay sombre sur mobile quand menu ouvert */}
+                    {mobileMenuOpen && (
+                        <div 
+                            className="fixed inset-0 bg-black/50 z-40 md:hidden"
+                            onClick={() => setMobileMenuOpen(false)}
+                        ></div>
+                    )}
+
+                    {/* Menu Latéral */}
+                    <div className={`fixed top-0 left-0 h-full w-72 bg-slate-900 text-white z-50 transform sidebar-transition md:translate-x-0 ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} md:static md:block shadow-2xl`}>
+                        <div className="p-6 border-b border-slate-800 flex justify-between items-center">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 bg-red-600 rounded flex items-center justify-center font-black text-xl">G</div>
+                                <div>
+                                    <h1 className="font-black text-lg leading-none">GUIMETRA</h1>
+                                    <p className="text-[10px] text-red-500 font-bold uppercase">Construction</p>
+                                </div>
+                            </div>
+                            {/* Bouton fermer sur mobile */}
+                            <button onClick={() => setMobileMenuOpen(false)} className="md:hidden text-slate-400">✕</button>
+                        </div>
+                        
+                        <nav className="flex-1 overflow-y-auto p-4 space-y-2 hide-scrollbar">
+                            {[
+                                {id: 'dashboard', icon: '📊', label: 'Tableau de Bord'},
+                                {id: 'products', icon: '📦', label: 'A. Produits (Stock)'},
+                                {id: 'clients', icon: '👥', label: 'B. Clients'},
+                                {id: 'vendors', icon: '🏭', label: 'C. Fournisseurs'},
+                                {id: 'sales', icon: '💰', label: 'D. Ventes'},
+                                {id: 'purchases', icon: '🚚', label: 'E. Achats'},
+                                {id: 'employees', icon: '👷', label: 'G. Employés'},
+                                {id: 'calc', icon: '🖨️', label: 'Devis & Factures'},
+                            ].map(m => (
+                                <button 
+                                    key={m.id}
+                                    onClick={() => handleNavClick(m.id)}
+                                    className={`w-full text-left px-4 py-3 flex items-center gap-3 transition-all rounded-lg font-medium text-sm ${view === m.id ? 'sidebar-active' : 'hover:bg-slate-800 text-slate-400'}`}
+                                >
+                                    <span className="text-lg">{m.icon}</span>
+                                    {m.label}
+                                </button>
+                            ))}
+                        </nav>
+                        
+                        <div className="p-4 bg-slate-950 text-[10px] text-center text-slate-500">
+                             {isLocalMode ? '🟡 Mode Local' : '🟢 Cloud Actif'} • ID: {user ? user.uid.substring(0,4) : '...'}
+                        </div>
+                    </div>
+                </>
+            );
+
+            // --- VUES DU CONTENU ---
+
+            const GenericList = ({ title, colName, fields }) => {
+                const handleSubmit = (e) => {
+                    e.preventDefault();
+                    const obj = {};
+                    fields.forEach(f => obj[f.name] = f.type === 'number' ? Number(e.target[f.name].value) : e.target[f.name].value);
+                    addData(colName, obj);
+                    e.target.reset();
+                };
+                
+                return (
+                    <div className="space-y-6 animate-in fade-in">
+                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                            <h3 className="font-bold text-slate-800 mb-4 uppercase text-sm">Ajouter : {title}</h3>
+                            <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                {fields.map(f => (
+                                    <input 
+                                        key={f.name} 
+                                        name={f.name} 
+                                        type={f.type || 'text'} 
+                                        placeholder={f.label} 
+                                        className="border p-3 rounded-xl bg-slate-50 outline-none focus:ring-2 focus:ring-blue-600 transition-all w-full"
+                                        required={f.required}
+                                    />
+                                ))}
+                                <button className="md:col-span-2 lg:col-span-4 bg-slate-900 text-white py-3 rounded-xl font-bold hover:bg-slate-800">ENREGISTRER</button>
+                            </form>
+                        </div>
+
+                        <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                             <div className="overflow-x-auto">
+                                <table className="w-full text-left text-sm whitespace-nowrap">
+                                    <thead className="bg-slate-50 text-slate-500 uppercase font-bold text-xs">
+                                        <tr>
+                                            {fields.map(f => <th key={f.name} className="p-4">{f.label}</th>)}
+                                            <th className="p-4 text-right">Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {data[colName].length === 0 ? 
+                                            <tr><td colSpan={fields.length + 1} className="p-8 text-center text-slate-400 italic">Aucune donnée.</td></tr> :
+                                            data[colName].map(item => (
+                                                <tr key={item.id} className="hover:bg-slate-50">
+                                                    {fields.map(f => <td key={f.name} className="p-4 font-medium text-slate-700">{item[f.name]}</td>)}
+                                                    <td className="p-4 text-right"><button onClick={()=>deleteData(colName, item.id)} className="text-red-500 hover:text-red-700 font-bold text-xs">SUPPR.</button></td>
+                                                </tr>
+                                            ))
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+            const Dashboard = () => (
+                <div className="space-y-6 animate-in fade-in">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="bg-white p-6 rounded-3xl shadow-sm border-l-4 border-red-600">
+                            <p className="text-xs font-bold text-slate-400 uppercase">Total Stock</p>
+                            <h3 className="text-3xl font-black text-slate-900">{data.products.length} <span className="text-sm font-normal text-slate-500">Articles</span></h3>
+                        </div>
+                        <div className="bg-blue-600 p-6 rounded-3xl shadow-lg text-white">
+                            <p className="text-blue-200 text-xs font-bold uppercase">Chiffre d'Affaires</p>
+                            <h3 className="text-3xl font-black">{data.sales.length} <span className="text-sm font-normal">Ventes</span></h3>
+                        </div>
+                    </div>
+                    
+                    {/* Raccourcis Rapides */}
+                    <div className="grid grid-cols-2 gap-4">
+                        <button onClick={() => handleNavClick('products')} className="bg-white p-4 rounded-2xl text-center border hover:border-blue-500 transition-all">
+                            <span className="text-2xl block mb-2">📦</span>
+                            <span className="text-xs font-bold uppercase">Ajouter Stock</span>
+                        </button>
+                        <button onClick={() => handleNavClick('calc')} className="bg-white p-4 rounded-2xl text-center border hover:border-blue-500 transition-all">
+                            <span className="text-2xl block mb-2">📄</span>
+                            <span className="text-xs font-bold uppercase">Faire Devis</span>
+                        </button>
+                    </div>
+                </div>
+            );
+            
+            // --- GESTION DES FACTURES ET DEVIS (Complet) ---
+            const InvoiceMaker = () => {
+                const [items, setItems] = useState([{desc: '', qty: 1, pu: 0}]);
+                const [clientName, setClientName] = useState('');
+                const total = items.reduce((acc, item) => acc + (item.qty * item.pu), 0);
+
+                const addItem = () => setItems([...items, {desc: '', qty: 1, pu: 0}]);
+                const update = (i, f, v) => { const n = [...items]; n[i][f] = v; setItems(n); };
+
+                return (
+                    <div className="bg-white rounded-xl shadow-lg overflow-hidden min-h-screen md:min-h-0">
+                         {/* Barre d'outils Facture */}
+                        <div className="p-4 bg-slate-50 border-b flex justify-between items-center no-print sticky top-0 z-10">
+                            <h3 className="font-bold text-slate-700">Créateur Devis</h3>
+                            <button onClick={()=>window.print()} className="bg-red-600 text-white px-4 py-2 rounded-lg text-xs font-bold">IMPRIMER</button>
+                        </div>
+
+                        <div className="p-6 print-area">
+                            {/* En-tête Facture */}
+                            <div className="flex justify-between items-start mb-8 border-b-4 border-red-600 pb-4">
+                                <div>
+                                    <h1 className="text-3xl font-black text-slate-900">GUIMETRA</h1>
+                                    <p className="text-xs font-bold text-red-600 uppercase tracking-widest">Construction & BTP</p>
+                                    <div className="mt-2 text-xs text-slate-500">
+                                        <p>+224 623 55 98 62</p>
+                                        <p>Conakry, Guinée</p>
+                                    </div>
+                                </div>
+                                <div className="text-right">
+                                    <div className="bg-slate-900 text-white text-xs font-bold px-3 py-1 rounded inline-block mb-2">DEVIS</div>
+                                    <input value={clientName} onChange={e=>setClientName(e.target.value)} placeholder="Nom du client..." className="text-right w-40 font-bold border-b border-dashed outline-none" />
+                                    <p className="text-[10px] text-slate-400 mt-1">{new Date().toLocaleDateString()}</p>
+                                </div>
+                            </div>
+
+                            {/* Lignes Facture */}
+                            <div className="space-y-2 mb-8">
+                                <div className="grid grid-cols-12 gap-2 text-[10px] uppercase font-bold text-slate-400 border-b pb-2">
+                                    <div className="col-span-6">Désignation</div>
+                                    <div className="col-span-2 text-center">Qté</div>
+                                    <div className="col-span-4 text-right">Prix (GNF)</div>
+                                </div>
+                                {items.map((it, i) => (
+                                    <div key={i} className="grid grid-cols-12 gap-2 items-center">
+                                        <div className="col-span-6"><input value={it.desc} onChange={e=>update(i,'desc',e.target.value)} className="w-full text-sm font-bold text-slate-800 outline-none" placeholder="Article..." /></div>
+                                        <div className="col-span-2"><input type="number" value={it.qty} onChange={e=>update(i,'qty',e.target.value)} className="w-full text-center bg-slate-50 rounded p-1 text-sm outline-none" /></div>
+                                        <div className="col-span-4"><input type="number" value={it.pu} onChange={e=>update(i,'pu',e.target.value)} className="w-full text-right bg-slate-50 rounded p-1 text-sm outline-none" /></div>
+                                    </div>
+                                ))}
+                            </div>
+
+                            {/* Totaux */}
+                            <div className="flex justify-between items-end border-t pt-4">
+                                <button onClick={addItem} className="no-print text-xs bg-slate-100 px-3 py-2 rounded hover:bg-slate-200">+ Ligne</button>
+                                <div className="text-right">
+                                    <p className="text-xs text-slate-400 uppercase font-bold">Net à Payer</p>
+                                    <p className="text-2xl font-black text-red-600">{total.toLocaleString()} GNF</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+            if (loading) return <div className="h-screen flex items-center justify-center bg-white"><div className="animate-spin text-4xl">🏗️</div></div>;
+
+            return (
+                <div className="flex min-h-screen bg-slate-50">
+                    <Sidebar />
+                    
+                    <div className="flex-1 flex flex-col md:ml-0 w-full">
+                        {/* Barre Supérieure Mobile */}
+                        <header className="bg-white p-4 shadow-sm flex justify-between items-center md:hidden sticky top-0 z-30">
+                            <h1 className="font-black text-lg text-slate-800 uppercase tracking-tight">{view === 'dashboard' ? 'GUIMETRA' : view}</h1>
+                            <button onClick={() => setMobileMenuOpen(true)} className="p-2 bg-slate-100 rounded-lg">
+                                <svg className="w-6 h-6 text-slate-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+                            </button>
+                        </header>
+
+                        {/* Contenu Principal */}
+                        <main className="flex-1 p-4 md:p-8 overflow-x-hidden">
+                            {view === 'dashboard' && <Dashboard />}
+                            
+                            {view === 'products' && <GenericList title="Produit" colName="products" fields={[
+                                {name: 'name', label: 'Désignation', required: true},
+                                {name: 'ref', label: 'Réf'},
+                                {name: 'stock', label: 'Stock', type: 'number', required: true},
+                                {name: 'sell', label: 'Prix Vente', type: 'number', required: true}
+                            ]} />}
+                            
+                            {view === 'clients' && <GenericList title="Client" colName="clients" fields={[
+                                {name: 'name', label: 'Nom Complet', required: true},
+                                {name: 'phone', label: 'Téléphone', required: true},
+                                {name: 'address', label: 'Adresse'}
+                            ]} />}
+                            
+                            {view === 'vendors' && <GenericList title="Fournisseur" colName="vendors" fields={[
+                                {name: 'company', label: 'Entreprise', required: true},
+                                {name: 'contact', label: 'Contact'},
+                                {name: 'goods', label: 'Type Marchandise'}
+                            ]} />}
+                            
+                            {view === 'employees' && <GenericList title="Employé" colName="employees" fields={[
+                                {name: 'fullname', label: 'Nom & Prénom', required: true},
+                                {name: 'role', label: 'Poste'},
+                                {name: 'phone', label: 'Téléphone'}
+                            ]} />}
+                            
+                            {view === 'purchases' && <GenericList title="Achat Stock" colName="purchases" fields={[
+                                {name: 'item', label: 'Produit Acheté', required: true},
+                                {name: 'qty', label: 'Quantité', type: 'number'},
+                                {name: 'cost', label: 'Coût Total', type: 'number'}
+                            ]} />}
+
+                            {view === 'calc' && <InvoiceMaker />}
+                            
+                            {view === 'sales' && (
+                                <div className="space-y-4">
+                                    <div className="bg-blue-600 text-white p-6 rounded-2xl shadow-lg">
+                                        <h3 className="font-bold text-lg mb-2">Historique des Ventes</h3>
+                                        <p className="text-sm opacity-80">Les ventes validées s'afficheront ici.</p>
+                                    </div>
+                                    <GenericList title="Vente Rapide" colName="sales" fields={[
+                                        {name: 'desc', label: 'Description Vente', required: true},
+                                        {name: 'total', label: 'Montant Total', type: 'number', required: true}
+                                    ]} />
+                                </div>
+                            )}
+                        </main>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
